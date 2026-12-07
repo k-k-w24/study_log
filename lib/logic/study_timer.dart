@@ -21,8 +21,22 @@ class StudyTimer {
   /// タイマー（カウントダウン）の設定時間。
   Duration target;
 
+  /// 保存しておいた状態から作り直す（アプリを閉じても計測を続けるため）。
+  StudyTimer.restore({
+    required this.target,
+    required Duration accumulated,
+    DateTime? runningSince,
+  })  : _accumulated = accumulated,
+        _runningSince = runningSince;
+
   Duration _accumulated = Duration.zero;
   DateTime? _runningSince;
+
+  /// 止めるまでに積み上げた時間（保存用）。
+  Duration get accumulated => _accumulated;
+
+  /// 動作中なら開始（再開）した時刻（保存用）。
+  DateTime? get runningSince => _runningSince;
 
   bool get isRunning => _runningSince != null;
 

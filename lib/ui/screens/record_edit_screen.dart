@@ -11,6 +11,7 @@ import '../navigation.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/edit_dialogs.dart';
+import '../../services/timer_draft_store.dart';
 import '../../services/timer_notifier.dart';
 import '../widgets/study_timer_panel.dart';
 
@@ -36,7 +37,8 @@ class RecordEditScreen extends StatefulWidget {
   State<RecordEditScreen> createState() => _RecordEditScreenState();
 }
 
-class _RecordEditScreenState extends State<RecordEditScreen> {
+class _RecordEditScreenState extends State<RecordEditScreen>
+    with WidgetsBindingObserver {
   late DateTime _date;
   late final TextEditingController _minutes;
   late final TextEditingController _note;
@@ -47,29 +49,57 @@ class _RecordEditScreenState extends State<RecordEditScreen> {
   bool _saving = false;
   bool _initialized = false;
 
+  /// 前回、計測したまま閉じた記録（新規追加のときだけ引き継ぐ）。
+  late final TimerDraft? _draft =
+      widget.record == null ? timerDraftStore.current : null;
+
   /// ストップウォッチ・タイマー（新規追加時のみ表示）。
-  late final StudyTimerController _timer = StudyTimerController(
-    // 学習時間の入力は、既定でタイマー（アナログ文字盤）にする。
-    initialMode: TimerMode.countdown,
-    onFinished: _onTimerFinished,
-  );
+  late final StudyTimerController _timer = _createTimer();
+
+  StudyTimerController _createTimer() {
+    final d = _draft;
+    if (d == null) {
+      return StudyTimerController(
+        // 学習時間の入力は、既定でタイマー（アナログ文字盤）にする。
+        initialMode: TimerMode.countdown,
+        onFinished: _onTimerFinished,
+      );
+    }
+    return StudyTimerController(
+      initialMode: d.mode,
+      onFinished: _onTimerFinished,
+      restoredTimer: StudyTimer.restore(
+        target: Duration(minutes: d.targetMinutes),
+        accumulated: d.accumulated,
+        runningSince: d.runningSince,
+      ),
+      finished: d.finished,
+      analogDial: d.analogDial,
+    );
+  }
 
   bool get _isEditing => widget.record != null;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 計測した時間を分に丸めて学習時間へ反映する。
     _timer.addListener(() {
       final m = _timer.recordMinutes;
       if (m > 0 && _minutes.text != '$m') _minutes.text = '$m';
       _syncTimerNotification();
+      _saveDraftIfTimerChanged();
     });
     final r = widget.record;
-    _minutes = TextEditingController(text: r?.durationMinutes.toString() ?? '');
-    _note = TextEditingController(text: r?.note ?? '');
-    _resourceId = r?.resourceId;
-    _goalId = r?.goalId ?? widget.initialGoalId;
+    final d = _draft;
+    final restoredMinutes = _timer.recordMinutes;
+    _minutes = TextEditingController(
+        text: r?.durationMinutes.toString() ??
+            (restoredMinutes > 0 ? '$restoredMinutes' : ''));
+    _note = TextEditingController(text: r?.note ?? d?.note ?? '');
+    _resourceId = r?.resourceId ?? d?.resourceId;
+    _goalId = r?.goalId ?? d?.goalId ?? widget.initialGoalId;
     // 入力に合わせて換算表示を更新し、分数のエラーを消す。
     _minutes.addListener(() => setState(() {
           if (_errors.minutes != null) {
@@ -84,16 +114,23 @@ class _RecordEditScreenState extends State<RecordEditScreen> {
     if (_initialized) return;
     _initialized = true;
     final state = AppScope.read(context);
-    _date = widget.record?.studyDate ?? widget.initialDate ?? state.today;
+    _date = widget.record?.studyDate ??
+        _draft?.studyDate ??
+        widget.initialDate ??
+        state.today;
     // 新規作成で教材が1つだけなら最初から選んでおく。
-    if (_resourceId == null && state.activeResources.length == 1) {
+    if (_draft == null &&
+        _resourceId == null &&
+        state.activeResources.length == 1) {
       _resourceId = state.activeResources.first.id;
     }
   }
 
   @override
   void dispose() {
-    // 画面を閉じたら（保存・破棄とも）タイマー終了の予約通知は取り消す
+    WidgetsBinding.instance.removeObserver(this);
+    // 画面を閉じたら（保存・破棄とも）計測中の記録とタイマー終了の予約通知は取り消す
+    if (!_isEditing) timerDraftStore.clear();
     if (_notificationScheduled) timerNotifier.cancelTimerEnd();
     _timer.dispose();
     _minutes.dispose();
@@ -119,6 +156,55 @@ class _RecordEditScreenState extends State<RecordEditScreen> {
       _notificationScheduled = false;
       if (!_timer.isFinished) timerNotifier.cancelTimerEnd();
     }
+  }
+
+  /// アプリがバックグラウンドに回るときは、入力途中の内容も含めて保存する
+  /// （そのまま OS に終了されても、次に開いたとき計測を続けられるように）。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _saveDraft();
+    }
+  }
+
+  /// 最後に保存したタイマーの状態（毎秒の表示更新では書き込まないため）。
+  String? _savedTimerKey;
+
+  String get _timerKey => [
+        _timer.mode.name,
+        _timer.timer.target.inMinutes,
+        _timer.timer.accumulated.inMilliseconds,
+        _timer.timer.runningSince?.millisecondsSinceEpoch,
+        _timer.isFinished,
+        _timer.analogDial,
+      ].join('|');
+
+  void _saveDraftIfTimerChanged() {
+    if (_timerKey != _savedTimerKey) _saveDraft();
+  }
+
+  /// 計測中（一度でも動かした）なら保存し、そうでなければ消す。
+  void _saveDraft() {
+    if (_isEditing || _saving) return;
+    _savedTimerKey = _timerKey;
+    if (!_timer.hasStarted) {
+      if (timerDraftStore.current != null) timerDraftStore.clear();
+      return;
+    }
+    timerDraftStore.save(TimerDraft(
+      mode: _timer.mode,
+      targetMinutes: _timer.timer.target.inMinutes,
+      accumulated: _timer.timer.accumulated,
+      runningSince: _timer.timer.runningSince,
+      finished: _timer.isFinished,
+      analogDial: _timer.analogDial,
+      studyDate: _initialized ? _date : null,
+      resourceId: _resourceId,
+      goalId: _goalId,
+      note: _note.text,
+    ));
   }
 
   void _onTimerFinished() {

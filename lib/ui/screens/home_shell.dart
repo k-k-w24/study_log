@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../services/timer_draft_store.dart';
 import '../../state/app_state.dart';
+import '../navigation.dart';
 import 'goals_screen.dart';
 import 'home_screen.dart';
 import 'timeline_screen.dart';
@@ -21,6 +23,17 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   final _navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
+
+  @override
+  void initState() {
+    super.initState();
+    // 計測中のまま閉じていたら、記録の入力画面を開いて続きから計測する。
+    if (timerDraftStore.current != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) openRecordEditor(context);
+      });
+    }
+  }
 
   void _select(int i) {
     if (i == _index) {

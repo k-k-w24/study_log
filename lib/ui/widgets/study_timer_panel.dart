@@ -18,8 +18,25 @@ class StudyTimerController extends ChangeNotifier {
     DateTime Function()? clock,
     this.onFinished,
     TimerMode initialMode = TimerMode.manual,
+    StudyTimer? restoredTimer,
+    bool finished = false,
+    bool analogDial = true,
   })  : _clock = clock ?? _systemNow,
-        _mode = initialMode;
+        _mode = initialMode,
+        timer = restoredTimer ?? StudyTimer(),
+        _finished = finished,
+        _analogDial = analogDial {
+    // 保存しておいた計測を続ける。閉じている間に時間になっていたら、
+    // 音を鳴らさずに終了の状態にする（通知はすでに届いている）。
+    if (timer.isRunning) {
+      if (_mode == TimerMode.countdown && timer.isFinished(_now)) {
+        timer.finish();
+        _finished = true;
+      } else {
+        _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+      }
+    }
+  }
 
   static DateTime _systemNow() => clock.now();
 
@@ -28,9 +45,9 @@ class StudyTimerController extends ChangeNotifier {
   /// タイマーが0になったとき（音・振動などの通知用）。
   final VoidCallback? onFinished;
 
-  final StudyTimer timer = StudyTimer();
+  final StudyTimer timer;
   TimerMode _mode;
-  bool _finished = false;
+  bool _finished;
   Timer? _ticker;
 
   TimerMode get mode => _mode;
@@ -91,7 +108,7 @@ class StudyTimerController extends ChangeNotifier {
   }
 
   /// タイマーの表示。既定はアナログ（機械式タイマー風の文字盤）。
-  bool _analogDial = true;
+  bool _analogDial;
   bool get analogDial => _analogDial;
 
   void toggleDialStyle() {

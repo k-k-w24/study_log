@@ -9,6 +9,7 @@ import 'package:sqflite/sqflite.dart';
 import 'data/database.dart';
 import 'data/image_store.dart';
 import 'data/repository.dart';
+import 'services/timer_draft_store.dart';
 import 'services/timer_notifier.dart';
 import 'state/app_state.dart';
 import 'ui/screens/home_shell.dart';
@@ -23,6 +24,11 @@ Future<void> main() async {
   final docs = await getApplicationDocumentsDirectory();
   final images =
       ResourceImageStore(Directory(p.join(docs.path, 'resource_images')));
+  // 計測中のタイマー（アプリを閉じても続きから計測できるように保存しておく）
+  try {
+    timerDraftStore = await FileTimerDraftStore.open(
+        File(p.join(docs.path, 'timer_draft.json')));
+  } catch (_) {}
   // タイマー終了の通知（初期化に失敗しても、アプリは通知なしで動かす）
   try {
     timerNotifier = await LocalTimerNotifier.create();
