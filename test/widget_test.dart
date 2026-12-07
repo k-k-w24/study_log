@@ -9,6 +9,8 @@ import 'package:study_log/ui/widgets/analog_timer_dial.dart';
 import 'package:study_log/ui/widgets/common.dart';
 import 'package:study_log/ui/widgets/goal_widgets.dart';
 import 'package:study_log/ui/widgets/study_heatmap.dart';
+import 'package:study_log/logic/study_timer.dart';
+import 'package:study_log/services/timer_draft_store.dart';
 
 /// テスト用のメモリ上リポジトリ。
 class MemoryRepository implements StudyRepository {
@@ -445,6 +447,30 @@ void main() {
   group('ストップウォッチ・タイマー', () {
     void seedOne(MemoryRepository repo) => repo.resources
         .add(const Resource(id: 1, name: 'Dart公式ドキュメント', color: 0xFFE5484D));
+    testWidgets('計測中にアプリを閉じても、開き直すと続きから計測できる', (tester) async {
+      timerDraftStore = MemoryTimerDraftStore();
+      addTearDown(() => timerDraftStore = MemoryTimerDraftStore());
+      await pumpApp(tester, seed: seedOne);
+      await tester.tap(find.text('記録を追加'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ストップウォッチ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('スタート'));
+      await tester.pump(const Duration(seconds: 2));
+      final draft = timerDraftStore.current;
+      expect(draft, isNotNull);
+      expect(draft!.mode, TimerMode.stopwatch);
+      expect(draft.runningSince, isNotNull);
+
+      // アプリを閉じた（プロセスが終了した）ことにして、起動し直す
+      await tester.pumpWidget(const SizedBox());
+      timerDraftStore = MemoryTimerDraftStore(draft);
+      await pumpApp(tester, seed: seedOne);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('学習記録を追加'), findsOneWidget);
+      expect(find.text('一時停止'), findsOneWidget);
+    });
+
 
     testWidgets('ストップウォッチで計った時間が分数に入り、そのまま保存できる', (tester) async {
       final (state, _) = await pumpApp(tester, seed: seedOne);
