@@ -1,8 +1,26 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// リリース署名の情報。
+// ローカル: android/key.properties（git 管理外）から読む。
+// Codemagic: android_signing で設定される CM_KEYSTORE_* 環境変数から読む。
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("key.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    } else if (System.getenv("CM_KEYSTORE_PATH") != null) {
+        setProperty("storeFile", System.getenv("CM_KEYSTORE_PATH"))
+        setProperty("storePassword", System.getenv("CM_KEYSTORE_PASSWORD"))
+        setProperty("keyAlias", System.getenv("CM_KEY_ALIAS"))
+        setProperty("keyPassword", System.getenv("CM_KEY_PASSWORD"))
+    }
+}
+val hasReleaseSigning = keystoreProperties.getProperty("storeFile") != null
 
 android {
     namespace = "com.engineerplan.study_log"
@@ -31,11 +49,22 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // 署名情報がない環境では、`flutter run --release` が動くようデバッグキーで署名する
+            // （デバッグキーで署名したものは Google Play に提出できない）
+            signingConfig = signingConfigs.getByName(if (hasReleaseSigning) "release" else "debug")
         }
     }
 }
