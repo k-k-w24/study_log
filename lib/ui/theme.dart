@@ -43,7 +43,7 @@ ThemeData buildAppTheme() {
         fontWeight: FontWeight.w700,
       ),
     ),
-    cardTheme: const CardTheme(
+    cardTheme: const CardThemeData(
       color: AppColors.surface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,

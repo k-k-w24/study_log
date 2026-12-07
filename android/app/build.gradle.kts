@@ -6,8 +6,7 @@ plugins {
 
 android {
     namespace = "com.engineerplan.study_log"
-    // flutter_local_notifications 23 が API 37 以上でのコンパイルを要求する
-    compileSdk = 37
+    compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
